@@ -1,0 +1,782 @@
+
+AI Product Ops: De Modelo a Sistema (GitHub + Streamlit, solo desde la web)
+1) Crear el repo en GitHub (web)
+En GitHub → New repository
+Nombre recomendado: ai-product-ops-de-modelo-a-sistema
+Marca:
+✅ “Add a README”
+✅ License: MIT (opcional pero recomendable)
+Crea el repositorio.
+2) Estructura de archivos (lo que vas a crear en GitHub)
+Crea estos archivos usando Add file → Create new file (GitHub web).
+(Para crear carpetas, escribe el path completo, p.ej. pages/home.py)
+																/
+																├─ app.py
+																├─ requirements.txt
+																├─ README.md
+																├─ .gitignore
+																├─ .streamlit/
+																│  └─ config.toml
+																├─ pages/
+																│  ├─ 1_home_framework.py
+																│  ├─ 2_simulador_ti_vs_si.py
+																│  ├─ 3_disenador_producto.py
+																│  └─ 4_auditoria_reporte.py
+																└─ utils/
+																   ├─ __init__.py
+																   ├─ economics.py
+																   └─ reporting.py
+Usaremos multipágina con st.Page + st.navigation (método preferido). (Streamlit Docs)
+3) Pega el contenido de cada archivo
+requirements.txt
+																streamlit>=1.40
+																plotly>=5.18
+																pandas>=2.0
+																reportlab>=4.0
+.gitignore
+																# Python
+																__pycache__/
+																*.pyc
+																.venv/
+																.env
+																
+																# Streamlit
+																.streamlit/secrets.toml
+																
+																# OS / IDE
+																.DS_Store
+																.vscode/
+																.idea/
+.streamlit/config.toml
+																[server]
+																headless = true
+																enableCORS = false
+																enableXsrfProtection = true
+																
+																[theme]
+																base = "light"
+utils/economics.py
+																from dataclasses import dataclass
+																
+																@dataclass(frozen=True)
+																class CostInputs:
+																    tickets: int
+																    tokens_por_ticket: int
+																    eur_por_1k_tokens: float
+																    fcr: float                 # 0..1
+																    coste_hora_agente: float
+																    aht_min: float
+																
+																def compute_costs(x: CostInputs) -> dict:
+																    """
+																    Coste TI: tokens * precio
+																    Coste Operativo (SI): (1 - FCR) * coste humano
+																    """
+																    tokens_total = x.tickets * x.tokens_por_ticket
+																    coste_ti = (tokens_total / 1000.0) * x.eur_por_1k_tokens
+																
+																    coste_ticket_humano = (x.aht_min / 60.0) * x.coste_hora_agente
+																    coste_operativo = x.tickets * (1.0 - x.fcr) * coste_ticket_humano
+																
+																    return {
+																        "tokens_total": tokens_total,
+																        "coste_ti": coste_ti,
+																        "coste_ticket_humano": coste_ticket_humano,
+																        "coste_operativo": coste_operativo,
+																        "coste_total": coste_ti + coste_operativo,
+																    }
+utils/reporting.py
+																import io
+																import re
+																from datetime import date
+																
+																from reportlab.lib.pagesizes import A4
+																from reportlab.lib.styles import getSampleStyleSheet
+																from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, ListFlowable, ListItem
+																from reportlab.lib.units import cm
+																
+																def generate_sdd_markdown(state: dict) -> str:
+																    """Genera un SDD (System Design Doc) en Markdown desde st.session_state."""
+																    today = date.today().isoformat()
+																
+																    pipeline = state.get("pipeline_ordered", [])
+																    roles = state.get("roles", {})
+																    metrics = state.get("metrics", {})
+																    guardrails = state.get("guardrails", {})
+																    sim = state.get("sim", {})
+																
+																    checklist = [
+																        ("Kill Switch definido", bool(roles.get("kill_switch_owner"))),
+																        ("Auditoría/Logs activados", "Auditoría" in pipeline),
+																        ("Validación humana (HITL)", "Validación Humana" in pipeline),
+																        ("Filtro PII", "Filtro PII" in pipeline),
+																        ("RBAC/roles mínimos", bool(roles)),
+																        ("SLO definido", guardrails.get("slo_latencia_s", 0) > 0),
+																    ]
+																
+																    md = []
+																    md.append(f"# AI Product Ops: De Modelo a Sistema — SDD\n")
+																    md.append(f"- Fecha: **{today}**\n")
+																
+																    md.append("## 1. Objetivo\n")
+																    md.append(state.get("sdd_goal", "Definir un sistema IA operable, medible y gobernable, explicitando trade-offs."))
+																
+																    md.append("\n\n## 2. Trade-offs TI vs SI (simulación)\n")
+																    if sim:
+																        md.append(f"- Modelo/preset: **{sim.get('preset','(n/a)')}**\n")
+																        md.append(f"- Precio: **{sim.get('eur_por_1k_tokens','?')} €/1k tokens**\n")
+																        md.append(f"- Calidad (FCR): **{sim.get('fcr','?')}**\n")
+																        md.append(f"- Tickets: **{sim.get('tickets','?')}** — Tokens/ticket: **{sim.get('tokens_por_ticket','?')}**\n")
+																        md.append(f"- Coste TI: **{sim.get('coste_ti','?'):.2f} €**\n")
+																        md.append(f"- Coste Operativo: **{sim.get('coste_operativo','?'):.2f} €**\n")
+																        md.append(f"- Coste Total: **{sim.get('coste_total','?'):.2f} €**\n")
+																    else:
+																        md.append("- (No se ejecutó el simulador)\n")
+																
+																    md.append("\n## 3. Diseño del flujo (Process & Tech)\n")
+																    if pipeline:
+																        md.append("Orden seleccionado:\n")
+																        for i, step in enumerate(pipeline, 1):
+																            md.append(f"{i}. {step}\n")
+																    else:
+																        md.append("- (No definido)\n")
+																
+																    md.append("\n## 4. Roles y responsabilidades (People)\n")
+																    if roles:
+																        for k, v in roles.items():
+																            md.append(f"- **{k}**: {v}\n")
+																    else:
+																        md.append("- (No definidos)\n")
+																
+																    md.append("\n## 5. Métricas & Guardrails (Data & Policy)\n")
+																    md.append("### Métricas\n")
+																    md.append(f"- Outcome (Valor): **{metrics.get('outcome','(n/a)')}**\n")
+																    md.append(f"- Efficiency (Coste): **{metrics.get('efficiency','(n/a)')}**\n")
+																    md.append(f"- Safety (Riesgo): **{metrics.get('safety','(n/a)')}**\n")
+																
+																    md.append("\n### SLO / Umbrales\n")
+																    md.append(f"- Latencia p95 ≤ **{guardrails.get('slo_latencia_s','(n/a)')} s**\n")
+																    md.append(f"- Tasa alucinación máx ≤ **{guardrails.get('max_halluc_rate','(n/a)')}**\n")
+																
+																    md.append("\n## 6. Checklist de seguridad y gobernanza\n")
+																    for label, ok in checklist:
+																        box = "x" if ok else " "
+																        md.append(f"- [{box}] {label}\n")
+																
+																    md.append("\n## 7. Riesgos y mitigaciones (RAGA-lite)\n")
+																    md.append("- Riesgo: Optimización TI (€/tokens) destruye SI (retrabajo humano). Mitigación: operar por **coste total** + FCR.\n")
+																    md.append("- Riesgo: PII en logs/prompts. Mitigación: filtro PII + minimización + auditoría.\n")
+																    md.append("- Riesgo: Sin kill switch / sin HITL. Mitigación: control operativo (SRE/Owner) y escalado.\n")
+																
+																    return "\n".join(md)
+																
+																def _md_inline_to_html(text: str) -> str:
+																    # Muy simple: **bold** -> <b>bold</b>
+																    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+																    # escapado mínimo
+																    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+																    # re-inyecta <b> tras el escape (simple)
+																    text = text.replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>")
+																    return text
+																
+																def markdown_to_pdf_bytes(md: str) -> bytes:
+																    """
+																    Conversión básica Markdown->PDF (headings, bullets y párrafos).
+																    No pretende ser un render completo de Markdown, pero sirve como entregable.
+																    """
+																    buf = io.BytesIO()
+																    doc = SimpleDocTemplate(
+																        buf,
+																        pagesize=A4,
+																        leftMargin=2*cm,
+																        rightMargin=2*cm,
+																        topMargin=2*cm,
+																        bottomMargin=2*cm,
+																        title="SDD - AI Product Ops",
+																    )
+																    styles = getSampleStyleSheet()
+																    story = []
+																
+																    bullet_acc = []
+																
+																    def flush_bullets():
+																        nonlocal bullet_acc
+																        if bullet_acc:
+																            lf = ListFlowable(
+																                [ListItem(Paragraph(_md_inline_to_html(x), styles["BodyText"])) for x in bullet_acc],
+																                bulletType="bullet",
+																                leftIndent=14,
+																            )
+																            story.append(lf)
+																            story.append(Spacer(1, 8))
+																            bullet_acc = []
+																
+																    for raw in md.splitlines():
+																        line = raw.rstrip()
+																
+																        if not line:
+																            flush_bullets()
+																            story.append(Spacer(1, 8))
+																            continue
+																
+																        if line.startswith("# "):
+																            flush_bullets()
+																            story.append(Paragraph(_md_inline_to_html(line[2:]), styles["Title"]))
+																            story.append(Spacer(1, 10))
+																            continue
+																
+																        if line.startswith("## "):
+																            flush_bullets()
+																            story.append(Paragraph(_md_inline_to_html(line[3:]), styles["Heading2"]))
+																            story.append(Spacer(1, 8))
+																            continue
+																
+																        if line.startswith("### "):
+																            flush_bullets()
+																            story.append(Paragraph(_md_inline_to_html(line[4:]), styles["Heading3"]))
+																            story.append(Spacer(1, 6))
+																            continue
+																
+																        if line.startswith("- "):
+																            bullet_acc.append(line[2:])
+																            continue
+																
+																        flush_bullets()
+																        story.append(Paragraph(_md_inline_to_html(line), styles["BodyText"]))
+																        story.append(Spacer(1, 6))
+																
+																    flush_bullets()
+																    doc.build(story)
+																    return buf.getvalue()
+utils/__init__.py
+																# Utils package
+app.py
+																import streamlit as st
+																
+																def init_state():
+																    ss = st.session_state
+																
+																    ss.setdefault("sdd_goal", "Diseñar un sistema IA operable, medible y gobernable, explicitando trade-offs (Coste vs Calidad, TI vs SI).")
+																
+																    ss.setdefault("pipeline_selected", ["Auth", "RAG", "Inferencia", "Auditoría"])
+																    ss.setdefault("pipeline_ordered", ss["pipeline_selected"])
+																
+																    ss.setdefault("roles", {
+																        "kill_switch_owner": "",
+																        "data_policy_owner": "",
+																        "service_owner": "",
+																        "sre_owner": "",
+																        "data_steward": "",
+																    })
+																
+																    ss.setdefault("metrics", {
+																        "outcome": "FCR (First Contact Resolution)",
+																        "efficiency": "€/ticket",
+																        "safety": "Tasa de alucinación / fuga PII",
+																    })
+																
+																    ss.setdefault("guardrails", {
+																        "slo_latencia_s": 2.0,
+																        "max_halluc_rate": 0.02,
+																    })
+																
+																    ss.setdefault("sim", {})  # resultados del simulador
+																
+																st.set_page_config(page_title="AI Product Ops · De Modelo a Sistema", page_icon="🧠", layout="wide")
+																init_state()
+																
+																pages = {
+																    "Producto": [
+																        st.Page("pages/1_home_framework.py", title="Home · Framework", icon="🏠"),
+																        st.Page("pages/2_simulador_ti_vs_si.py", title="Simulador · TI vs SI", icon="🧮"),
+																        st.Page("pages/3_disenador_producto.py", title="Diseñador · Wizard", icon="🧭"),
+																        st.Page("pages/4_auditoria_reporte.py", title="Auditoría · Reporte", icon="🧾"),
+																    ]
+																}
+																
+																pg = st.navigation(pages, position="sidebar", expanded=True)
+																pg.run()
+pages/1_home_framework.py
+																import streamlit as st
+																import plotly.graph_objects as go
+																
+																st.title("AI Product Ops: De Modelo a Sistema")
+																st.caption("Regla de oro: si no puedes medirlo, no puedes operarlo.")
+																
+																st.subheader("Framework: People · Process · Data · Tech · Policy")
+																
+																with st.expander("Definiciones rápidas (para discusión en clase)", expanded=True):
+																    st.markdown("""
+																- **People**: roles obligatorios (Owner/PO, SRE, Data Steward).
+																- **Process**: flujo operable (HITL, escalado, runbooks).
+																- **Data**: métricas (valor/coste/riesgo), observabilidad, calidad.
+																- **Tech**: arquitectura (RAG, validación, trazabilidad, latencia).
+																- **Policy**: kill switch, auditoría, PII, controles, cumplimiento.
+																""")
+																
+																st.markdown("### Radar de madurez (ajusta y discute trade-offs)")
+																
+																colA, colB = st.columns([1, 2], vertical_alignment="top")
+																
+																with colA:
+																    people = st.slider("People", 0, 5, 3)
+																    process = st.slider("Process", 0, 5, 3)
+																    data = st.slider("Data", 0, 5, 3)
+																    tech = st.slider("Tech", 0, 5, 3)
+																    policy = st.slider("Policy", 0, 5, 3)
+																
+																with colB:
+																    categories = ["People", "Process", "Data", "Tech", "Policy"]
+																    values = [people, process, data, tech, policy]
+																    fig = go.Figure(
+																        data=[go.Scatterpolar(r=values + [values[0]], theta=categories + [categories[0]], fill="toself")]
+																    )
+																    fig.update_layout(
+																        polar=dict(radialaxis=dict(visible=True, range=[0, 5])),
+																        showlegend=False,
+																        margin=dict(l=10, r=10, t=10, b=10),
+																    )
+																    st.plotly_chart(fig, use_container_width=True)
+																
+																st.info("Objetivo didáctico: antes de “tocar prompts”, forzar decisiones de sistema (roles, flujos, métricas y políticas).")
+pages/2_simulador_ti_vs_si.py
+																import streamlit as st
+																from utils.economics import CostInputs, compute_costs
+																
+																st.title("Simulador: “La trampa de la optimización” (TI vs SI)")
+																st.write("Demuestra cómo bajar el coste de API (TI) puede disparar el coste total (SI) por retrabajo humano.")
+																
+																presets = {
+																    "Nano (barato)": {"eur_por_1k_tokens": 0.20, "fcr": 0.55},
+																    "Pro (equilibrado)": {"eur_por_1k_tokens": 0.80, "fcr": 0.72},
+																    "Ultra (caro)": {"eur_por_1k_tokens": 2.50, "fcr": 0.85},
+																    "Custom": None,
+																}
+																
+																with st.sidebar:
+																    st.header("Inputs")
+																    preset = st.selectbox("Preset de modelo", list(presets.keys()), index=1)
+																
+																    tickets = st.number_input("Tickets / periodo", min_value=1, value=1000, step=100)
+																    tokens_por_ticket = st.slider("Tokens por ticket (estimado)", 50, 6000, 800, step=50)
+																
+																    if preset != "Custom":
+																        eur_por_1k_tokens = presets[preset]["eur_por_1k_tokens"]
+																        fcr = presets[preset]["fcr"]
+																        st.caption(f"Precio fijo: {eur_por_1k_tokens} €/1k — FCR fijo: {fcr}")
+																    else:
+																        eur_por_1k_tokens = st.number_input("Coste modelo (€/1k tokens)", min_value=0.0, value=0.80, step=0.05)
+																        fcr = st.slider("Calidad (FCR estimado)", 0.10, 0.95, 0.72, step=0.01)
+																
+																    coste_hora_agente = st.number_input("Coste hora agente humano (€)", min_value=0.0, value=25.0, step=1.0)
+																    aht_min = st.slider("AHT (min) por ticket que rebota", 1.0, 60.0, 15.0, step=1.0)
+																
+																x = CostInputs(
+																    tickets=int(tickets),
+																    tokens_por_ticket=int(tokens_por_ticket),
+																    eur_por_1k_tokens=float(eur_por_1k_tokens),
+																    fcr=float(fcr),
+																    coste_hora_agente=float(coste_hora_agente),
+																    aht_min=float(aht_min),
+																)
+																r = compute_costs(x)
+																
+																col1, col2, col3 = st.columns(3)
+																col1.metric("Coste TI (API)", f"{r['coste_ti']:.2f} €")
+																col2.metric("Coste Operativo (humanos)", f"{r['coste_operativo']:.2f} €")
+																col3.metric("COSTE TOTAL", f"{r['coste_total']:.2f} €")
+																
+																st.divider()
+																
+																if fcr < 0.65 and r["coste_operativo"] > r["coste_ti"]:
+																    st.error("⚠️ ALERTA: estás ahorrando en TI, pero el retrabajo humano domina el coste total (SI).")
+																elif r["coste_operativo"] > r["coste_ti"]:
+																    st.warning("Atención: el coste operativo ya supera el coste TI. Revisa FCR/HITL/guardrails.")
+																else:
+																    st.success("Buen balance: el coste TI domina (o está equilibrado) y el retrabajo está contenido.")
+																
+																st.caption("Interpretación: los tickets que la IA no resuelve (1-FCR) los paga el humano (AHT * €/hora).")
+																
+																# Persistir en session_state para el reporte final
+																st.session_state["sim"] = {
+																    "preset": preset,
+																    "tickets": int(tickets),
+																    "tokens_por_ticket": int(tokens_por_ticket),
+																    "eur_por_1k_tokens": float(eur_por_1k_tokens),
+																    "fcr": float(fcr),
+																    "coste_ti": float(r["coste_ti"]),
+																    "coste_operativo": float(r["coste_operativo"]),
+																    "coste_total": float(r["coste_total"]),
+																}
+pages/3_disenador_producto.py
+																import streamlit as st
+																import pandas as pd
+																
+																st.title("Diseñador de Producto (Wizard)")
+																
+																steps = ["1) Flujo", "2) Roles", "3) Métricas & Guardrails"]
+																step = st.radio("Paso", steps, horizontal=True)
+																
+																# --- Paso 1
+																if step == steps[0]:
+																    st.subheader("Paso 1 — Definir el flujo (Process & Tech)")
+																
+																    available = ["Auth", "RAG", "Inferencia", "Validación Humana", "Filtro PII", "Auditoría"]
+																    selected = st.multiselect(
+																        "Selecciona componentes del pipeline",
+																        options=available,
+																        default=st.session_state.get("pipeline_selected", ["Auth", "RAG", "Inferencia", "Auditoría"]),
+																    )
+																    st.session_state["pipeline_selected"] = selected
+																
+																    st.markdown("#### Ordena el pipeline (edita la columna **Orden**)")
+																
+																    df = pd.DataFrame({"Paso": selected, "Orden": list(range(1, len(selected) + 1))})
+																    edited = st.data_editor(df, hide_index=True, use_container_width=True, num_rows="fixed")
+																    ordered = edited.sort_values("Orden")["Paso"].tolist()
+																    st.session_state["pipeline_ordered"] = ordered
+																
+																    if "Validación Humana" not in selected:
+																        st.warning("Peligro: estás diseñando un sistema sin Human-in-the-loop (Validación Humana).")
+																    if "Auditoría" not in selected:
+																        st.warning("Peligro: estás diseñando un sistema sin trazabilidad (Auditoría).")
+																
+																# --- Paso 2
+																elif step == steps[1]:
+																    st.subheader("Paso 2 — Asignación de roles (People)")
+																    roles = st.session_state["roles"]
+																
+																    col1, col2 = st.columns(2)
+																    with col1:
+																        roles["kill_switch_owner"] = st.selectbox(
+																            "¿Quién pulsa el Kill Switch?",
+																            options=["", "SRE", "Product Owner", "Dev Lead"],
+																            index=["", "SRE", "Product Owner", "Dev Lead"].index(roles.get("kill_switch_owner","")),
+																        )
+																        roles["data_policy_owner"] = st.selectbox(
+																            "¿Quién define política de datos?",
+																            options=["", "Legal", "Data Steward", "CISO"],
+																            index=["", "Legal", "Data Steward", "CISO"].index(roles.get("data_policy_owner","")),
+																        )
+																
+																    with col2:
+																        roles["service_owner"] = st.text_input("Service Owner (nombre)", value=roles.get("service_owner",""))
+																        roles["sre_owner"] = st.text_input("SRE Owner (nombre)", value=roles.get("sre_owner",""))
+																        roles["data_steward"] = st.text_input("Data Steward (nombre)", value=roles.get("data_steward",""))
+																
+																    st.session_state["roles"] = roles
+																
+																# --- Paso 3
+																else:
+																    st.subheader("Paso 3 — Métricas y Guardrails (Data & Policy)")
+																    metrics = st.session_state["metrics"]
+																    guardrails = st.session_state["guardrails"]
+																
+																    st.markdown("#### Tabla guía (ejemplo)")
+																    guide = pd.DataFrame([
+																        {"Tipo": "Outcome (Valor)", "Ejemplo": "FCR, CSAT, tiempo a resolución"},
+																        {"Tipo": "Efficiency (Coste)", "Ejemplo": "€/ticket, tokens/ticket, % escalados"},
+																        {"Tipo": "Safety (Riesgo)", "Ejemplo": "tasa alucinación, fuga PII, errores críticos"},
+																    ])
+																    st.table(guide)
+																
+																    metrics["outcome"] = st.text_input("Métrica de Valor (Outcome)", value=metrics.get("outcome",""))
+																    metrics["efficiency"] = st.text_input("Métrica de Coste (Efficiency)", value=metrics.get("efficiency",""))
+																    metrics["safety"] = st.text_input("Métrica de Riesgo (Safety)", value=metrics.get("safety",""))
+																
+																    guardrails["slo_latencia_s"] = st.number_input("SLO Latencia p95 (seg)", min_value=0.1, value=float(guardrails.get("slo_latencia_s", 2.0)), step=0.1)
+																    guardrails["max_halluc_rate"] = st.number_input("Umbral alucinación (0..1)", min_value=0.0, max_value=1.0, value=float(guardrails.get("max_halluc_rate", 0.02)), step=0.01)
+																
+																    st.session_state["metrics"] = metrics
+																    st.session_state["guardrails"] = guardrails
+																
+																    st.info("Mínimo exigible: 3 métricas (valor/coste/riesgo) + 1 SLO con umbral numérico.")
+pages/4_auditoria_reporte.py
+																import streamlit as st
+																from utils.reporting import generate_sdd_markdown, markdown_to_pdf_bytes
+																
+																st.title("Auditoría & Reporte (Entregable)")
+																
+																st.subheader("Resumen de diseño (lo que se va a exportar)")
+																pipeline = st.session_state.get("pipeline_ordered", [])
+																roles = st.session_state.get("roles", {})
+																metrics = st.session_state.get("metrics", {})
+																guardrails = st.session_state.get("guardrails", {})
+																sim = st.session_state.get("sim", {})
+																
+																col1, col2 = st.columns(2)
+																with col1:
+																    st.markdown("### Pipeline")
+																    st.write(pipeline if pipeline else "(no definido)")
+																    st.markdown("### Roles")
+																    st.json(roles)
+																
+																with col2:
+																    st.markdown("### Métricas")
+																    st.json(metrics)
+																    st.markdown("### Guardrails")
+																    st.json(guardrails)
+																
+																st.divider()
+																
+																st.markdown("## Generar especificación (SDD)")
+																md = generate_sdd_markdown(st.session_state)
+																
+																st.code(md, language="markdown")
+																
+																c1, c2 = st.columns(2)
+																with c1:
+																    st.download_button(
+																        "⬇️ Descargar SDD (.md)",
+																        data=md.encode("utf-8"),
+																        file_name="sdd_ai_product_ops.md",
+																        mime="text/markdown",
+																        use_container_width=True,
+																    )
+																
+																with c2:
+																    pdf_bytes = markdown_to_pdf_bytes(md)
+																    st.download_button(
+																        "⬇️ Descargar SDD (.pdf)",
+																        data=pdf_bytes,
+																        file_name="sdd_ai_product_ops.pdf",
+																        mime="application/pdf",
+																        use_container_width=True,
+																    )
+																
+																st.caption("Nota: el PDF usa render básico; el .md es el “source of truth” del entregable.")
+README.md
+																# AI Product Ops: De Modelo a Sistema (Streamlit)
+																
+																App didáctica para obligar decisiones de diseño (trade-offs) en sistemas IA:
+																- Framework (People/Process/Data/Tech/Policy)
+																- Simulador TI vs SI (coste API vs retrabajo humano)
+																- Wizard de diseño (pipeline, roles, métricas, guardrails)
+																- Auditoría y reporte (SDD en Markdown/PDF)
+																
+																## Ejecutar (local)
+																```bash
+																pip install -r requirements.txt
+																streamlit run app.py
+Desplegar (Streamlit Community Cloud)
+En tu workspace, pulsa Create app, elige repo/branch y el entrypoint app.py.
+En Advanced settings, selecciona versión de Python y pega secretos si los hubiera.
+(Ver documentación oficial de Deploy + Python version + Secrets.)
+																
+																---
+																
+																## 4) Desplegar en Streamlit Community Cloud (web)
+																Pasos (según la guía oficial):
+																
+																1. Ve a tu workspace en `share.streamlit.io` y pulsa **Create app**. :contentReference[oaicite:1]{index=1}  
+																2. Selecciona **repo**, **branch** y **file path** (entrypoint): `app.py`. :contentReference[oaicite:2]{index=2}  
+																3. (Opcional) **Advanced settings**:
+																   - Elige versión de Python desde el desplegable (por defecto Community Cloud usa 3.12). :contentReference[oaicite:3]{index=3}  
+																   - Si hay secretos, pégalos en el campo **Secrets** (NO se commitea `secrets.toml`). :contentReference[oaicite:4]{index=4}  
+																4. Deploy.
+																
+																Notas de dependencias:
+																- Pon `requirements.txt` en la raíz o junto al entrypoint. :contentReference[oaicite:5]{index=5}  
+																- Community Cloud instala dependencias a partir de ese archivo. :contentReference[oaicite:6]{index=6}  
+																
+																---
+																
+
+
+Casos de uso para AI Product Ops: De Modelo a Sistema (Streamlit)
+A continuación tienes 3 briefs A1 (individuales) listos para usar con la app “AI Product Ops: De Modelo a Sistema”. Cada brief incluye: plantilla estudiante, guía docente, rúbrica 100 puntos, checklist, cronograma y riesgos.
+A1-B01 — Contact Center: “Ahorro TI que destruye SI”
+1) Enunciado (para estudiantes)
+Supuesto/escenario: Eres Product Ops de un contact center L1 (soporte general). El CFO pide “modelo barato” para reducir factura API. El Service Owner sospecha que el retrabajo humano puede disparar el coste real.
+Tu tarea es diseñar el sistema (no solo el modelo) y justificar trade-offs TI vs SI.
+2) Datos de entrada (para el simulador)
+Parámetro
+Valor
+Tickets/mes
+10.000
+Tokens por ticket (estimado)
+900
+Coste hora agente
+24 €
+AHT por ticket que rebota
+12 min
+Presets a comparar
+Nano vs Pro vs Ultra
+Instrucción: Ejecuta al menos 2 escenarios (p.ej., Nano vs Pro) y analiza coste TI, coste operativo y coste total.
+3) Tareas en la app (paso a paso)
+Simulador TI vs SI: corre escenarios y registra métricas (coste TI / operativo / total).
+Diseñador (Wizard):
+Pipeline mínimo recomendado: Auth + RAG + Inferencia + Auditoría.
+Decide si incluyes Validación Humana (y en qué casos).
+Roles (People):
+Define: Kill switch owner, Service Owner, SRE, Data Steward, Data policy owner.
+Métricas & guardrails:
+3 métricas obligatorias: Outcome / Efficiency / Safety
+SLO: latencia p95 (segundos) + umbral.
+Auditoría & reporte: genera y descarga el SDD (MD o PDF).
+4) Entregables (A1)
+SDD exportado (MD o PDF) desde la app.
+Captura o transcripción de resultados del simulador para 2 presets.
+Decisión final (máx. 150 palabras): modelo/pipeline elegido + trade-off explícito.
+5) Checklist de calidad (estudiante)
+Comparé al menos 2 presets con números.
+El pipeline incluye auditoría; si no hay HITL, lo justifico y pongo mitigación.
+Roles mínimos definidos (kill switch + data policy).
+3 métricas + 1 SLO con umbral numérico.
+El SDD tiene decisión final + riesgos/mitigaciones.
+6) Guía de corrección (docente)
+Respuesta esperada (pauta):
+El alumno debe mostrar que un FCR bajo (Nano) puede elevar mucho el coste operativo.
+Debe justificar una decisión de equilibrio: Pro con HITL selectivo (por severidad) suele ser defendible.
+Errores comunes:
+Optimizar solo €/tokens sin calcular coste total.
+No definir kill switch ni auditoría.
+Métricas vagas (“mejorar calidad”) sin umbral.
+7) Rúbrica (100 puntos)
+Planteamiento y supuestos (10)
+Simulación y análisis comparativo (25)
+Diseño del pipeline y coherencia (20)
+Roles & gobernanza operativa (15)
+Métricas + SLO + guardrails (15)
+Calidad del SDD (claridad, trazabilidad) (10)
+Riesgos y mitigaciones (5)
+8) Cronograma sugerido (90–120 min)
+10’ leer caso y fijar supuestos
+25’ simulador (2–3 presets)
+35’ wizard (pipeline + roles + métricas)
+15’ reporte y revisión
+10’ redacción decisión final
+9) Riesgos frecuentes + mitigaciones
+Riesgo: “Nano” reduce TI pero dispara SI → Mitigación: decidir por coste total + HITL selectivo.
+Riesgo: falta de trazabilidad → Mitigación: auditoría/logs + runbooks.
+Riesgo: escalado incontrolado → Mitigación: kill switch + SRE owner.
+
+APP- 2 A1-B02 — HR/PeopleOps: “PII primero”
+1) Enunciado
+Supuesto/escenario: Diseñas un asistente IA para HR que responde sobre nómina, contratos, permisos y datos personales. El riesgo principal es PII (filtraciones, logs, accesos indebidos).
+Tu tarea es diseñar un sistema con políticas y controles explícitos.
+2) Datos de entrada (para el simulador)
+Parámetro
+Valor
+Consultas/mes
+3.000
+Tokens por consulta (estimado)
+1.100
+Coste hora agente HR
+30 €
+AHT por rebote
+18 min
+Requisito
+Prioridad a Safety/PII
+Instrucción: compara Pro vs Ultra (y si incluyes Nano, justifica por qué sería aceptable).
+3) Tareas en la app (paso a paso)
+Simulador: correr 2 presets, reportar impacto en coste total.
+Diseñador (pipeline obligatorio):
+Auth + Filtro PII + RAG + Inferencia + Auditoría + Validación Humana
+Justifica el orden (por qué PII antes de logs/inferencia).
+Roles (People):
+Data policy owner = Legal/HR
+Kill switch owner = SRE o Service Owner (justifica)
+Métricas & guardrails (mínimo):
+Outcome: p.ej. FCR o tiempo de resolución
+Efficiency: €/consulta
+Safety: tasa fuga PII (o incidentes por 1.000 consultas)
+SLO latencia p95 + umbral de alucinación
+Reporte SDD + checklist final.
+4) Entregables (A1)
+SDD (MD/PDF) exportado
+Resultado del simulador (2 presets)
+Política de datos (máx. 10 líneas): qué se registra, qué no, y quién accede.
+5) Checklist de calidad
+Auth, Filtro PII y Auditoría incluidos.
+HITL definido (cuándo interviene).
+Métrica explícita de riesgo PII.
+RBAC/roles mínimos descritos en SDD.
+Decisión final coherente con “Safety first”.
+6) Guía de corrección (docente)
+Pauta:
+Se penaliza fuerte ausencia de Filtro PII o Auditoría.
+La defensa debe priorizar gobernanza (Policy/People) sobre “prompting”.
+Errores comunes:
+Confundir “RAG = seguro” (no lo es si logueas PII).
+No asignar responsable de política de datos.
+7) Rúbrica (100 puntos)
+Planteamiento + sensibilidad PII (15)
+Simulación comparativa (20)
+Pipeline seguro (25)
+Roles y ownership (15)
+Métricas/guardrails (15)
+Calidad del SDD y política de datos (10)
+8) Cronograma sugerido (90–120 min)
+15’ análisis de riesgos PII
+20’ simulador (Pro vs Ultra)
+40’ wizard (pipeline + roles + métricas)
+20’ SDD + política de datos
+9) Riesgos frecuentes + mitigaciones
+PII en logs/prompts → minimización + filtro PII + auditoría.
+Accesos excesivos → RBAC básico + revisión de permisos.
+Respuestas “seguras” pero incorrectas → HITL para casos sensibles + umbrales.
+
+A1-B03 — ITSM: “Triage y enrutado de incidencias”
+1) Enunciado (para estudiantes)
+Supuesto/escenario: Diseñas un sistema IA para clasificar y enrutar tickets ITSM (incidentes y solicitudes). Un error de enrutado aumenta SLA breach y retrabajo.
+Objetivo: reducir tiempo de triage sin aumentar el coste total.
+2) Datos de entrada (para el simulador)
+Parámetro
+Valor
+Tickets/mes
+6.000
+Tokens por ticket
+700
+Coste hora agente L1
+22 €
+AHT por rebote (re-enrutado)
+10 min
+Condición
+Priorizar latencia y eficiencia
+Instrucción: compara Nano vs Pro y decide si “barato” compensa en triage.
+3) Tareas en la app (paso a paso)
+Simulador: Nano vs Pro (mínimo) y análisis de coste total.
+Diseñador (pipeline recomendado):
+Auth + (RAG opcional) + Inferencia + Auditoría
+Validación Humana: define estrategia (p.ej. muestreo 10% o severidad alta).
+Roles:
+Service Owner ITSM, SRE owner, kill switch owner, data steward.
+Métricas & guardrails:
+Outcome: % triage correcto o FCR de enrutado
+Efficiency: tiempo medio de triage o €/ticket
+Safety: % tickets críticos mal clasificados
+SLO latencia p95
+Reporte SDD exportado.
+4) Entregables (A1)
+SDD (MD/PDF)
+Tabla de comparación de 2 presets (copiada del simulador o resumida)
+Regla de HITL (máx. 6 líneas): cuándo entra humano.
+5) Checklist de calidad
+Comparación Nano vs Pro con números.
+Auditoría incluida.
+HITL definido (muestreo o severidad).
+Métrica de “error crítico” definida.
+SLO latencia p95 con umbral.
+6) Guía de corrección (docente)
+Pauta:
+Buenas soluciones: Pro con HITL por severidad y auditoría, o Nano con HITL agresivo si retrabajo es asumible.
+Errores comunes:
+No definir qué es “ticket crítico”.
+No traducir error de clasificación a coste/impacto.
+7) Rúbrica (100 puntos)
+Planteamiento + definición de criticidad (15)
+Simulación comparativa (25)
+Pipeline + estrategia HITL (20)
+Métricas y SLO (20)
+Roles/gobernanza (10)
+Calidad del SDD (10)
+8) Cronograma sugerido (90–120 min)
+10’ definición de criticidad + supuestos
+25’ simulador (Nano vs Pro)
+35’ wizard (pipeline + roles + métricas)
+20’ SDD + regla HITL
+9) Riesgos frecuentes + mitigaciones
+Misrouting crítico → HITL por severidad + auditoría.
+Optimizar coste TI → evaluar coste total.
+Sin trazabilidad → logs/auditoría para post-mortem.
