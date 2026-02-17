@@ -35,6 +35,13 @@ Notas de dependencias:
 
 
 
+## Soluciones
+
+Puedes encontrar las respuestas detalladas a los 3 briefs en el archivo:
+[SOLUCIONES_AI_PRODUCT_OPS.md](SOLUCIONES_AI_PRODUCT_OPS.md)
+
+---
+
 Casos de uso para AI Product Ops: De Modelo a Sistema (Streamlit)
 A continuación tienes 3 briefs A1 (individuales) listos para usar con la app “AI Product Ops: De Modelo a Sistema”. Cada brief incluye: plantilla estudiante, guía docente, rúbrica 100 puntos, checklist, cronograma y riesgos.
 A1-B01 — Contact Center: “Ahorro TI que destruye SI”
